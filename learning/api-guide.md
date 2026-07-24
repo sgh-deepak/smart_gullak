@@ -1,0 +1,147 @@
+# SmartGullak — API Guide
+
+Base URL (local dev): `http://localhost:5050/api`
+
+All routes except `/auth/signup` and `/auth/login` require a header:
+```
+Authorization: Bearer <your JWT token>
+```
+The token is obtained from the signup/login response and must be sent with every
+other request so the backend knows who you are.
+
+---
+
+## Auth
+
+### POST /auth/signup
+Request:
+```json
+{ "name": "Deepak", "email": "deepak@example.com", "password": "secret123" }
+```
+Success (201):
+```json
+{ "user": { "id": 1, "name": "Deepak", "email": "deepak@example.com" }, "token": "eyJhbGciOi..." }
+```
+Errors: `400` missing fields / short password, `409` email already registered.
+
+### POST /auth/login
+Request:
+```json
+{ "email": "deepak@example.com", "password": "secret123" }
+```
+Success (200): same shape as signup.
+Errors: `401` invalid email or password (deliberately vague - doesn't reveal
+whether the email exists, to avoid leaking which emails are registered).
+
+---
+
+## Categories
+
+### GET /categories
+Returns all categories for the logged-in user.
+
+### POST /categories
+Request: `{ "name": "Food", "type": "expense", "color": "#4F46E5" }`
+`color` is optional (defaults to `#4F46E5`). Errors: `400` missing/invalid type,
+or invalid hex color format.
+
+### DELETE /categories/:id
+Deletes a category (only if it belongs to you). `404` if not found or not yours.
+
+---
+
+## Accounts
+
+### GET /accounts
+Returns each account with a live-computed `current_balance` (see database.md for
+why this is computed, not stored):
+```json
+[{ "id": 1, "name": "HDFC Bank", "type": "bank", "initial_balance": "5000.00", "current_balance": "4700.00" }]
+```
+
+### POST /accounts
+Request: `{ "name": "HDFC Bank", "type": "bank", "initial_balance": 5000 }`
+`type` must be one of: `cash`, `bank`, `card`, `wallet`, `other`.
+
+### DELETE /accounts/:id
+Deletes the account. Transactions made from it are NOT deleted - their
+`account_id` is cleared instead (`ON DELETE SET NULL`), preserving history.
+
+---
+
+## Transactions
+
+### GET /transactions?month=2026-07&category_id=3&account_id=2&search=lunch
+All query params optional. `search` matches against the transaction's note
+(case-insensitive). Returns matching transactions, newest first.
+
+### GET /transactions/summary?month=2026-07
+Returns:
+```json
+{
+  "income": 5000,
+  "expense": 3200,
+  "balance": 1800,
+  "byCategory": [
+    { "category_id": 1, "category_name": "Food", "category_color": "#4F46E5", "total": 1500 },
+    { "category_id": 2, "category_name": "Travel", "category_color": "#059669", "total": 700 }
+  ]
+}
+```
+This single endpoint powers the dashboard cards AND the category pie chart.
+
+### GET /transactions/trends?months=6
+Returns income/expense totals for each of the last N months (including months
+with zero transactions, filled with 0 so the chart has no gaps):
+```json
+[
+  { "month": "2026-02", "income": 0, "expense": 0 },
+  { "month": "2026-07", "income": 5000, "expense": 3200 }
+]
+```
+
+### POST /transactions
+Request:
+```json
+{ "amount": 200, "type": "expense", "category_id": 1, "account_id": 2, "note": "Lunch", "transaction_date": "2026-07-24" }
+```
+`account_id` is optional. Errors: `400` missing fields, invalid type, amount <= 0,
+or category/account doesn't belong to you.
+
+### PUT /transactions/:id
+Same body shape as POST. `404` if the transaction isn't yours.
+
+### DELETE /transactions/:id
+`404` if not found or not yours.
+
+---
+
+## Budgets
+
+### GET /budgets?month=2026-07
+Returns each budget with how much has actually been spent that month:
+```json
+[
+  { "budget_id": 1, "category_id": 1, "category_name": "Food", "monthly_limit": 2000, "spent": 1800 }
+]
+```
+
+### POST /budgets
+Request: `{ "category_id": 1, "monthly_limit": 2000 }`
+If a budget already exists for that category, it's updated instead of duplicated.
+
+### DELETE /budgets/:id
+
+---
+
+## Status codes used and why
+- `200` - successful GET/PUT/DELETE
+- `201` - something new was created (signup, new transaction, new category, new budget)
+- `400` - the request itself is malformed (missing field, bad value) - the client's fault
+- `401` - not authenticated (bad login, or no/invalid JWT)
+- `403` - JWT was present but invalid/expired (used by the auth middleware)
+- `404` - resource doesn't exist, or exists but belongs to someone else (we deliberately
+  don't say "belongs to someone else" - same message either way, so an attacker can't
+  probe which IDs exist)
+- `409` - conflict, e.g. signing up with an email that's already registered
+- `500` - something broke on the server itself, not the client's fault

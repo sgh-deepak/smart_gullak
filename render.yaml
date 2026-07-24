@@ -1,0 +1,41 @@
+services:
+  - type: web
+    name: smartgullak-api
+    env: node
+    rootDir: app/backend
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        value: 5432
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: DB_NAME
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRE
+        value: 7d
+      - key: CRON_SECRET
+        generateValue: true
+      - key: CORS_ORIGIN
+        sync: false
+  - type: cron
+    name: smartgullak-recurring-cron
+    env: node
+    rootDir: app/backend
+    schedule: "0 * * * *"
+    buildCommand: npm ci
+    startCommand: node scripts/process-recurring.js
+    envVars:
+      - key: RENDER_EXTERNAL_URL
+        sync: false
+      - key: CRON_SECRET
+        sync: false
