@@ -6,7 +6,8 @@ import { exportTransactionsToCSV } from '../utils/csvExport';
 import { useToast } from '../context/ToastContext';
 import Modal from '../components/Modal';
 import EmptyState from '../components/EmptyState';
-import { SearchIcon, DownloadIcon, EditIcon, TrashIcon } from '../components/icons';
+import ImportWizard from '../components/ImportWizard';
+import { SearchIcon, DownloadIcon, UploadIcon, EditIcon, TrashIcon } from '../components/icons';
 
 const emptyForm = {
   amount: '',
@@ -24,6 +25,7 @@ export default function Transactions() {
   const [month, setMonth] = useState(currentMonth());
   const [search, setSearch] = useState('');
   const [editingTransaction, setEditingTransaction] = useState(null);
+  const [showImportWizard, setShowImportWizard] = useState(false);
   const [form, setForm] = useState(emptyForm);
   const { showToast } = useToast();
 
@@ -123,10 +125,22 @@ export default function Transactions() {
           <h1 className="page-title">Transactions</h1>
           <p className="page-subtitle">Log and review your income and expenses</p>
         </div>
-        <button className="btn-ghost" onClick={handleExport} type="button">
-          <DownloadIcon width={16} height={16} />
-          <span>Export CSV</span>
-        </button>
+        <div style={{ display: 'flex', gap: 10 }}>
+          <button
+            className="btn-ghost"
+            onClick={() => setShowImportWizard(true)}
+            type="button"
+            disabled={accounts.length === 0}
+            title={accounts.length === 0 ? 'Add an account first to import into it' : ''}
+          >
+            <UploadIcon width={16} height={16} />
+            <span>Import CSV</span>
+          </button>
+          <button className="btn-ghost" onClick={handleExport} type="button">
+            <DownloadIcon width={16} height={16} />
+            <span>Export CSV</span>
+          </button>
+        </div>
       </div>
 
       <form className="transaction-form" onSubmit={handleSubmit}>
@@ -293,6 +307,15 @@ export default function Transactions() {
             <button type="submit">Save changes</button>
           </form>
         </Modal>
+      )}
+
+      {showImportWizard && (
+        <ImportWizard
+          accounts={accounts}
+          categories={categories}
+          onClose={() => setShowImportWizard(false)}
+          onImported={loadTransactions}
+        />
       )}
     </div>
   );

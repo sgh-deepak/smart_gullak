@@ -141,3 +141,75 @@ got stuck and caused inconsistent-looking behavior (stale renders, unexpected
 redirects) purely in the dev server - a full restart with the Vite cache cleared
 (`rm -rf node_modules/.vite`) fixed it immediately, and a clean production build
 (`npm run build`) confirmed the actual code was never broken.
+
+## Feature: Bank statement CSV import
+**Purpose:** Real bank account syncing (Plaid/Account Aggregator style) requires
+a licensed financial data provider and business-level compliance - not realistic
+or appropriate for a student project. CSV import is the legitimate, achievable
+alternative: download a statement from your bank's own site/app, then bulk-import
+it here, with no bank credentials ever touching SmartGullak.
+
+**Files added:**
+- `app/backend/routes/transactions.js` - new `POST /transactions/import` endpoint
+- `app/frontend/src/components/ImportWizard.jsx` (new) - 3-step wizard: upload +
+  pick account/category, map CSV columns, preview and confirm
+- `app/frontend/src/utils/dateHelpers.js` - added `parseFlexibleDate()` to handle
+  the various date formats real bank CSVs use (DD/MM/YYYY, YYYY-MM-DD, etc.)
+- `app/frontend/src/components/Modal.jsx` - added a `wide` variant for the
+  wizard's preview table
+- `app/frontend/package.json` - added `papaparse` for robust CSV parsing
+  (handles quoted fields containing commas, which a hand-rolled split(',')
+  parser would break on)
+
+**Logic used:**
+- Column mapping is user-driven, not hardcoded - banks export CSVs with wildly
+  different column names and layouts (one amount column vs. separate
+  Debit/Credit columns), so the wizard asks the user to map their file's actual
+  columns instead of assuming one fixed format.
+- Every row is validated before import; invalid rows (unparseable date, missing
+  or zero amount) are shown in the preview with the specific reason and simply
+  excluded, rather than blocking the whole import or silently guessing.
+- The backend import endpoint wraps all inserts in one database transaction
+  (`BEGIN`/`COMMIT`/`ROLLBACK`) - if anything fails partway through, NOTHING is
+  saved, so a user never ends up with a half-imported, confusing statement.
+
+**How to demonstrate this in an interview:**
+1. Export a CSV from any bank (or use a sample file), open the Import wizard,
+   map its Date/Debit/Credit columns, and show the preview correctly separating
+   valid rows from ones with bad dates or amounts.
+2. Explain why true "bank sync" isn't implemented - it requires a licensed
+   aggregator (Plaid, or India's RBI Account Aggregator framework), not
+   something a project like this can or should attempt to build directly.
+
+**Status:** Backend endpoint and frontend parsing/validation logic both verified
+directly (matching Node scripts reproducing the exact wizard logic against a
+sample CSV, then feeding the resulting rows to the real API) - see
+mistakes-and-fixes.md for the one gap in this verification.
+
+## Feature: Overall (whole-month) budget
+**Purpose:** Budgets originally only supported a limit per category. Real users
+often want one simple number too - "don't spend more than ₹6000 total this
+month" - without having to budget every category individually.
+
+**Files changed:**
+- `app/backend/config/schema.sql` - no migration needed; `budgets.category_id`
+  was never `NOT NULL`, so `NULL` already meant "no specific category" once the
+  application code was updated to use it that way
+- `app/backend/routes/budgets.js` - `GET` now `LEFT JOIN`s categories (a plain
+  `JOIN` would have silently hidden any budget with a null category_id) and
+  matches transactions differently depending on whether the budget is
+  category-specific or Overall; `POST` upserts using
+  `category_id IS NOT DISTINCT FROM $2` instead of `=`, since SQL's `NULL = NULL`
+  is never true and a plain equality check would never find the existing
+  Overall row to update
+- `app/frontend/src/pages/Budgets.jsx` - category dropdown now defaults to and
+  includes an "Overall (all categories combined)" option
+
+**How to demonstrate this in an interview:**
+1. Set an Overall budget with no category chosen, then also set a Food budget -
+   show both tracked independently and correctly on the same page.
+2. Explain `IS NOT DISTINCT FROM` vs `=` for NULL-safe comparison - a genuinely
+   common SQL gotcha worth knowing.
+
+**Status:** Verified via curl (create, upsert without duplicating, correct
+`spent` aggregation across all categories) and confirmed live in the browser.

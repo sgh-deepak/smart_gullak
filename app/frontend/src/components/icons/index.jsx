@@ -83,6 +83,14 @@ export const DownloadIcon = (props) => (
   </svg>
 );
 
+export const UploadIcon = (props) => (
+  <svg {...base} {...props}>
+    <path d="M12 21V9" />
+    <path d="M7 14l5-5 5 5" />
+    <path d="M5 3h14" />
+  </svg>
+);
+
 export const EditIcon = (props) => (
   <svg {...base} {...props}>
     <path d="M12 20h9" />

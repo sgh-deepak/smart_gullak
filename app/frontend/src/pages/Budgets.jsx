@@ -6,10 +6,12 @@ import { useToast } from '../context/ToastContext';
 import EmptyState from '../components/EmptyState';
 import { TrashIcon } from '../components/icons';
 
+const OVERALL = 'overall';
+
 export default function Budgets() {
   const [budgets, setBudgets] = useState([]);
   const [categories, setCategories] = useState([]);
-  const [categoryId, setCategoryId] = useState('');
+  const [categoryId, setCategoryId] = useState(OVERALL);
   const [limit, setLimit] = useState('');
   const { showToast } = useToast();
   const month = currentMonth();
@@ -32,8 +34,11 @@ export default function Budgets() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     try {
-      await apiClient.post('/budgets', { category_id: categoryId, monthly_limit: limit });
-      setCategoryId('');
+      await apiClient.post('/budgets', {
+        category_id: categoryId === OVERALL ? null : categoryId,
+        monthly_limit: limit,
+      });
+      setCategoryId(OVERALL);
       setLimit('');
       loadBudgets();
       showToast('Budget saved');
@@ -51,11 +56,13 @@ export default function Budgets() {
   return (
     <div className="page">
       <h1 className="page-title">Monthly Budgets</h1>
-      <p className="page-subtitle">Set a spending limit per category and track it live</p>
+      <p className="page-subtitle">
+        Set one overall monthly limit, or a separate limit per category - both are tracked live
+      </p>
 
       <form className="inline-form" onSubmit={handleSubmit}>
-        <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} required>
-          <option value="">Select category</option>
+        <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
+          <option value={OVERALL}>Overall (all categories combined)</option>
           {categories.map((c) => (
             <option key={c.id} value={c.id}>
               {c.name}
@@ -75,7 +82,7 @@ export default function Budgets() {
       </form>
 
       {budgets.length === 0 ? (
-        <EmptyState message="No budgets set yet - pick a category above and set a monthly limit." />
+        <EmptyState message="No budgets set yet - set an overall limit, or pick a category above." />
       ) : (
         <div className="budget-list">
           {budgets.map((b) => {

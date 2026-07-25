@@ -76,3 +76,40 @@ enforces SSL, local Postgres doesn't." When a generic error message hides the re
 cause, reproducing the exact same connection/request outside the running app (a
 throwaway script, a `curl` call) is often faster than digging through hosting
 dashboard logs.
+
+## 5. Couldn't set an overall (whole-month) budget
+**What happened:** The Budgets page only ever let you pick a category and set a
+limit for it - there was no way to set one single "don't spend more than ₹X this
+month, across everything" limit.
+**Root cause:** Not a bug in the strict sense - a missing feature. The backend
+`POST /budgets` required `category_id`, and the frontend's category dropdown had
+no option for "none/overall."
+**Fix:** Made `category_id` optional on the backend (a `NULL` value means
+"Overall"), added a `LEFT JOIN` so the `GET` query doesn't silently exclude the
+Overall row, used `IS NOT DISTINCT FROM` instead of `=` for the upsert check
+(SQL's `NULL = NULL` evaluates to `NULL`, i.e. "unknown," never `true` - a plain
+equality check would never match the existing Overall budget and would insert a
+duplicate every time), and added an "Overall" option to the frontend dropdown.
+**Lesson:** `NULL` needs special-cased SQL comparisons everywhere it appears -
+`=` silently fails on it in ways that don't throw an error, they just quietly
+return zero rows, which is a much sneakier bug than a crash.
+
+## 6. Testing limitation: couldn't simulate a real file upload in the browser tool
+**What happened:** While building CSV bank-statement import, I could open the
+import wizard and inspect its file `<input>` in the browser automation tool, but
+couldn't actually attach a file to it - the tool has no way to drive a native OS
+file picker.
+**Root cause:** Not a bug - a limitation of the specific browser automation tool
+used for verification, not of the app itself.
+**How it was handled instead:** Verified the two halves separately: (1) the
+exact parsing/validation logic used inside `ImportWizard.jsx` was run against
+the real sample CSV in a standalone Node script, confirming which rows would be
+accepted/rejected and why; (2) the resulting valid rows were then POSTed
+directly to the real `/transactions/import` endpoint via curl, confirming the
+backend accepts them and updates account balances correctly. This proves both
+halves work and that they'd connect correctly, even without clicking through
+the actual file-picker dialog.
+**Lesson:** When a testing tool has a gap, don't claim untested functionality is
+verified - say exactly what was and wasn't covered, and use the strongest
+available substitute (here: reproducing the same logic and calling the same
+API the UI would call) to close as much of the gap as honestly possible.

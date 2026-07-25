@@ -186,6 +186,83 @@ router.post('/', async (req, res) => {
   }
 });
 
+// POST /api/transactions/import - bulk-create transactions from a parsed bank
+// statement (CSV parsing itself happens in the browser - this endpoint just
+// receives the already-parsed rows and inserts them).
+// Body: { account_id, category_id (optional, applied to every row), transactions: [{ amount, type, transaction_date, note }] }
+router.post('/import', async (req, res) => {
+  const { account_id, category_id, transactions } = req.body;
+
+  if (!account_id) {
+    return res.status(400).json({ error: 'account_id is required' });
+  }
+  if (!Array.isArray(transactions) || transactions.length === 0) {
+    return res.status(400).json({ error: 'transactions must be a non-empty array' });
+  }
+  if (transactions.length > 500) {
+    return res.status(400).json({ error: 'Cannot import more than 500 transactions at once' });
+  }
+
+  for (const row of transactions) {
+    if (!row.amount || !row.type || !row.transaction_date) {
+      return res.status(400).json({ error: 'Every row needs amount, type, and transaction_date' });
+    }
+    if (!['income', 'expense'].includes(row.type)) {
+      return res.status(400).json({ error: `Invalid type "${row.type}" - must be income or expense` });
+    }
+    if (Number(row.amount) <= 0) {
+      return res.status(400).json({ error: 'Every amount must be greater than 0' });
+    }
+  }
+
+  // A single client is checked out so all inserts run inside one database
+  // transaction (BEGIN/COMMIT) - if any row fails, the whole batch rolls
+  // back, so the user never ends up with half an imported statement.
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const accountCheck = await client.query(
+      'SELECT id FROM accounts WHERE id = $1 AND user_id = $2',
+      [account_id, req.userId]
+    );
+    if (accountCheck.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Invalid account' });
+    }
+
+    if (category_id) {
+      const categoryCheck = await client.query(
+        'SELECT id FROM categories WHERE id = $1 AND user_id = $2',
+        [category_id, req.userId]
+      );
+      if (categoryCheck.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: 'Invalid category' });
+      }
+    }
+
+    let insertedCount = 0;
+    for (const row of transactions) {
+      await client.query(
+        `INSERT INTO transactions (user_id, account_id, category_id, amount, type, note, transaction_date)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [req.userId, account_id, category_id || null, row.amount, row.type, row.note || null, row.transaction_date]
+      );
+      insertedCount += 1;
+    }
+
+    await client.query('COMMIT');
+    res.status(201).json({ imported: insertedCount });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error(err);
+    res.status(500).json({ error: 'Import failed - no transactions were saved' });
+  } finally {
+    client.release();
+  }
+});
+
 // PUT /api/transactions/:id - update a transaction
 router.put('/:id', async (req, res) => {
   const { amount, type, category_id, account_id, note, transaction_date } = req.body;

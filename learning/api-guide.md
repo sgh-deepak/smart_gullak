@@ -111,6 +111,25 @@ or category/account doesn't belong to you.
 ### PUT /transactions/:id
 Same body shape as POST. `404` if the transaction isn't yours.
 
+### POST /transactions/import
+Bulk-creates transactions from an already-parsed bank statement (CSV parsing
+happens in the browser via PapaParse - this endpoint just receives clean rows).
+Request:
+```json
+{
+  "account_id": 2,
+  "category_id": null,
+  "transactions": [
+    { "amount": 450, "type": "expense", "transaction_date": "2026-07-25", "note": "Zomato order" },
+    { "amount": 15000, "type": "income", "transaction_date": "2026-07-24", "note": "Salary credit" }
+  ]
+}
+```
+Success (201): `{ "imported": 2 }`. All rows are inserted inside a single
+database transaction (`BEGIN`/`COMMIT`) - if ANY row is invalid, the whole
+batch is rejected and nothing is saved (`400`), so you never end up with half
+a statement imported. Capped at 500 rows per request.
+
 ### DELETE /transactions/:id
 `404` if not found or not yours.
 
@@ -119,16 +138,21 @@ Same body shape as POST. `404` if the transaction isn't yours.
 ## Budgets
 
 ### GET /budgets?month=2026-07
-Returns each budget with how much has actually been spent that month:
+Returns each budget with how much has actually been spent that month. A budget
+with `category_id: null` is the "Overall" budget - its `spent` figure is the
+total of ALL expenses that month, not just one category:
 ```json
 [
-  { "budget_id": 1, "category_id": 1, "category_name": "Food", "monthly_limit": 2000, "spent": 1800 }
+  { "budget_id": 1, "category_id": null, "category_name": "Overall", "monthly_limit": 6000, "spent": 400 },
+  { "budget_id": 2, "category_id": 1, "category_name": "Food", "monthly_limit": 2000, "spent": 1800 }
 ]
 ```
 
 ### POST /budgets
-Request: `{ "category_id": 1, "monthly_limit": 2000 }`
-If a budget already exists for that category, it's updated instead of duplicated.
+Request: `{ "category_id": 1, "monthly_limit": 2000 }` for a per-category budget,
+or `{ "monthly_limit": 6000 }` (omit/null `category_id`) for the single Overall
+budget. If a budget already exists for that category (or already exists as the
+Overall budget), it's updated instead of duplicated.
 
 ### DELETE /budgets/:id
 

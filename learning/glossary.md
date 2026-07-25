@@ -112,3 +112,24 @@ detect an expired/invalid token and log the user out automatically.
 A small key-value storage built into the browser that persists even after closing
 the tab. SmartGullak stores the JWT and basic user info here so a logged-in user
 stays logged in after refreshing the page.
+
+**Database transaction (BEGIN / COMMIT / ROLLBACK)**
+A group of database operations treated as one all-or-nothing unit. `BEGIN` starts
+it, `COMMIT` saves everything permanently, `ROLLBACK` undoes everything back to
+before `BEGIN` ran. Used in bulk CSV import: if row 30 of 50 fails, `ROLLBACK`
+means rows 1-29 that already succeeded get undone too, so you never end up with
+half a statement imported.
+
+**NULL-safe comparison (`IS NOT DISTINCT FROM`)**
+In SQL, comparing anything to `NULL` with `=` never returns true - not even
+`NULL = NULL` (it returns `NULL`, meaning "unknown"). `IS NOT DISTINCT FROM` is a
+special comparison that treats `NULL` as a normal, comparable value, so
+`NULL IS NOT DISTINCT FROM NULL` correctly evaluates to true. Needed for finding
+an existing "Overall" budget (which has `category_id = NULL`) to update it
+instead of creating a duplicate.
+
+**Account Aggregator (AA) framework**
+India's regulatory system (via the RBI) for securely sharing financial data
+between institutions, used by licensed apps to read your real bank transactions
+with your consent - the legitimate alternative to an app asking for your
+net-banking password directly. Plaid is the equivalent widely used in the US.

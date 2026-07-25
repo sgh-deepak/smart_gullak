@@ -22,6 +22,43 @@ fragments) that help an attacker. The real error is still logged server-side via
 message. The tradeoff is that diagnosing production issues requires access to
 server logs - which is exactly what happened when we debugged the SSL issue above.
 
+## CSV Import & Budgets
+
+**Q: Why didn't you build real bank account syncing instead of CSV import?**
+A: Direct bank syncing requires going through a licensed financial data
+aggregator (Plaid in the US, or the RBI Account Aggregator framework in India) -
+that means business registration, compliance review, and a paid contract; free
+tiers are sandbox-only, not real accounts. Attempting to connect directly to a
+bank without one of these (e.g. asking users for net-banking passwords) would be
+a serious security anti-pattern, not a legitimate feature. CSV import achieves
+the same practical goal - bulk-adding your real spending - without ever touching
+bank credentials.
+
+**Q: Bank CSVs all look different. How does your import handle that?**
+A: The wizard doesn't assume a fixed format - after parsing, it shows the user
+their file's actual column headers and asks them to map which one is the date,
+which is the amount (or separate Debit/Credit columns), and which is the
+description. This makes it work with any bank's export instead of just one.
+
+**Q: Why validate rows in the browser before sending them to the backend, and
+then also wrap the backend insert in a database transaction?**
+A: Two different jobs. The frontend preview catches USER-facing problems early -
+"this row's date isn't recognized, want to fix your file or skip it?" - before
+any network request happens. The backend transaction (`BEGIN`/`COMMIT`/`ROLLBACK`)
+protects DATA INTEGRITY - if row 40 of 50 fails for some reason during the
+insert, we don't want rows 1-39 saved and 41-50 missing; the whole batch either
+fully succeeds or fully rolls back, so the user's data is never left in a
+half-imported state.
+
+**Q: Your budgets support one overall limit and per-category limits at the same
+time. How does one query handle both?**
+A: A budget row with `category_id = NULL` means "Overall." The query
+`LEFT JOIN`s transactions with the condition
+`b.category_id IS NULL OR t.category_id = b.category_id` - so an Overall budget
+matches every expense transaction that month, while a category budget only
+matches its own category's transactions. One query, two behaviors, driven by
+whether `category_id` is null.
+
 ## Backend / Auth / Database
 
 **Q: Why did you use PostgreSQL instead of MongoDB for a finance app?**
