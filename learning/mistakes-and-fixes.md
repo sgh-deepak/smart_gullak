@@ -46,3 +46,33 @@ objects always carry an implicit timezone, and DATE-only values conceptually hav
 none. This is a very common real-world bug, and a great one to be able to explain in
 an interview since it shows you understand timezone handling, not just that you can
 copy-paste a fix.
+
+## 4. Signup/login failed in production with a generic 500 error
+**What happened:** After deploying the backend to Render (connected to a Neon
+PostgreSQL database) and the frontend to Vercel, every signup attempt failed with
+`{"error":"Something went wrong during signup"}` (HTTP 500) - even though the exact
+same code worked perfectly on localhost.
+**Root cause:** `config/database.js` created the `pg` connection pool with only
+`host/port/user/password/database` - no `ssl` option at all. Neon (like most hosted
+Postgres providers) requires every connection to use SSL and rejects plain ones
+outright. Locally, Postgres has no SSL configured, so the exact same code worked
+fine there - the bug only existed in production, which is what made it invisible
+during local testing. The generic error message came from the route's own
+`catch (err) { ...; res.status(500).json({ error: 'Something went wrong...' }) }` -
+a deliberate choice (see interview-qa.md) to not leak internal error details to the
+client, but it meant the real cause (`connection is insecure (try using
+sslmode=require)`) only ever showed up in `console.error(err)`, i.e. Render's
+server logs, not the API response.
+**How it was found:** Reproduced the exact same `pg.Pool` connection the deployed
+app uses (same host/port/user/password/database, pulled from the Neon connection
+string) in a standalone local script - it failed with the SSL error immediately,
+confirming the cause without needing to read Render's dashboard logs at all.
+**Fix:** Added `ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false`
+to the `Pool` config - SSL turns on only in production, so local development
+(which has no SSL certificate at all) is unaffected.
+**Lesson:** A bug that only exists in production and not locally is almost always
+an *environment difference*, not a code difference - here, "hosted Postgres
+enforces SSL, local Postgres doesn't." When a generic error message hides the real
+cause, reproducing the exact same connection/request outside the running app (a
+throwaway script, a `curl` call) is often faster than digging through hosting
+dashboard logs.

@@ -13,6 +13,11 @@ const pool = new Pool({
   user: process.env.DB_USER,
   password: process.env.DB_PASSWORD,
   database: process.env.DB_NAME,
+  // Hosted Postgres providers (Neon, Render, etc.) require SSL on every
+  // connection and reject plain ones outright. Local Postgres has no SSL
+  // set up at all, so we only turn this on in production - enabling it
+  // locally would break every developer's local database connection.
+  ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false,
 });
 
 pool.on('error', (err) => {

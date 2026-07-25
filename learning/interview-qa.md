@@ -1,5 +1,27 @@
 # SmartGullak — Interview Q&A
 
+## Deployment
+
+**Q: You deployed to Render + Vercel + Neon. Walk me through a real bug you hit
+in production that didn't show up locally.**
+A: Signup and login failed in production with a generic 500 error, even though
+the identical code worked on localhost. The cause was that Neon (hosted Postgres)
+requires every connection to use SSL, while local Postgres has no SSL set up at
+all - our `pg.Pool` config didn't specify `ssl` at all, so it worked locally (no
+SSL needed) but was rejected outright in production (SSL required). The fix was
+enabling SSL conditionally: `ssl: process.env.NODE_ENV === 'production' ? {...} : false`.
+It's a good example of why "works on my machine" bugs are usually an environment
+difference, not a code difference.
+
+**Q: Why does the signup/login route return a generic message like "Something
+went wrong during signup" instead of the actual database error?**
+A: Returning raw database/internal error messages to the client can leak
+implementation details (table names, driver info, sometimes even query
+fragments) that help an attacker. The real error is still logged server-side via
+`console.error(err)` for debugging, but the client only ever sees a safe, generic
+message. The tradeoff is that diagnosing production issues requires access to
+server logs - which is exactly what happened when we debugged the SSL issue above.
+
 ## Backend / Auth / Database
 
 **Q: Why did you use PostgreSQL instead of MongoDB for a finance app?**
