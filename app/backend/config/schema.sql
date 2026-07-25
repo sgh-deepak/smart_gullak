@@ -6,6 +6,11 @@ CREATE TABLE users (
   name VARCHAR(100) NOT NULL,
   email VARCHAR(150) UNIQUE NOT NULL,
   password_hash VARCHAR(255) NOT NULL,
+  -- Forgot-password support: a HASH of the reset token (never the raw token -
+  -- same reasoning as password_hash) plus when it expires. Both NULL when no
+  -- reset is in progress.
+  reset_token_hash VARCHAR(255),
+  reset_token_expiry TIMESTAMP,
   created_at TIMESTAMP DEFAULT NOW()
 );
 

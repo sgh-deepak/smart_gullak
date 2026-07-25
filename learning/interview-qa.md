@@ -1,5 +1,29 @@
 # SmartGullak — Interview Q&A
 
+## Forgot Password
+
+**Q: Passwords are hashed and can't be reversed. So how does "forgot password"
+actually work?**
+A: It doesn't recover the old password - it lets the user set a NEW one, proven
+via a one-time link sent to their email (proving they own that inbox). A random
+token is generated, its hash is stored on the user's row with a short expiry,
+and the raw token is emailed as a link. Clicking it and submitting a new
+password looks up the user by the token's hash; if it matches and hasn't
+expired, the password is replaced and the token is cleared.
+
+**Q: Why store a hash of the reset token instead of the raw token?**
+A: Same reasoning as password hashing - if the database ever leaked, a stored
+raw token would let an attacker immediately reset that user's password with no
+extra step. A hash is useless to an attacker without the original raw value,
+which only ever existed in the emailed link.
+
+**Q: Why does `/forgot-password` always return the same message, even for an
+email that isn't registered?**
+A: To avoid leaking which emails have accounts. If the response differed
+("no account found" vs "email sent"), an attacker could use the endpoint to
+check which emails are registered users - the exact same reasoning as login's
+deliberately vague "invalid email or password" error.
+
 ## Deployment
 
 **Q: You deployed to Render + Vercel + Neon. Walk me through a real bug you hit

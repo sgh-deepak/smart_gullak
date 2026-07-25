@@ -213,3 +213,45 @@ month" - without having to budget every category individually.
 
 **Status:** Verified via curl (create, upsert without duplicating, correct
 `spent` aggregation across all categories) and confirmed live in the browser.
+
+## Feature: Forgot password / reset via email
+**Purpose:** Passwords are hashed with bcrypt and cannot be recovered by anyone,
+including us - so without this feature, a forgotten password meant the account
+was permanently unusable (or required a manual database edit). Real apps solve
+this with an emailed reset link; SmartGullak now does the same using Resend.
+
+**Files added/changed:**
+- `app/backend/config/schema.sql` - added `reset_token_hash` and
+  `reset_token_expiry` columns to `users` (nullable; migrated with `ALTER TABLE`
+  on both the local and production databases, no data loss)
+- `app/backend/utils/email.js` (new) - wraps the Resend SDK, throws on failure
+  (the SDK itself returns `{data, error}` instead of throwing)
+- `app/backend/routes/auth.js` - added `POST /forgot-password` and
+  `POST /reset-password`
+- `app/frontend/src/pages/ForgotPassword.jsx`, `ResetPassword.jsx` (new)
+- `app/frontend/src/pages/Login.jsx` - added a "Forgot password?" link
+- `app/backend/package.json` - added the `resend` package
+
+**Logic used:**
+- The raw reset token is only ever emailed - the database stores its SHA-256
+  hash, mirroring exactly why passwords are hashed (if the database leaked, a
+  stored raw token would let anyone reset that user's password).
+- `forgot-password` always returns the same generic message whether or not the
+  email is registered, so the endpoint can't be used to check which emails have
+  accounts (same reasoning as login's vague error message).
+- The token expires after 15 minutes and is cleared immediately after a
+  successful reset, so a used or old link can never work twice.
+
+**How to demonstrate this in an interview:**
+1. Click "Forgot password?" on the login page, submit an email, and show the
+   generic confirmation message (works the same for a registered or
+   unregistered email).
+2. Open the actual email that arrives, click the link, and set a new password.
+3. Show that reusing the same link a second time fails with "invalid or
+   expired," and that logging in works with the new password.
+4. Explain why the token is hashed before storage - identical reasoning to
+   why passwords are hashed.
+
+**Status:** Fully verified end-to-end, including a real email delivered to a
+real Gmail inbox via Resend's API (confirmed via Resend's own `{data, error}`
+response, not just "no exception was thrown" - see mistakes-and-fixes.md).

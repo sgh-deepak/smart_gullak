@@ -113,3 +113,43 @@ the actual file-picker dialog.
 verified - say exactly what was and wasn't covered, and use the strongest
 available substitute (here: reproducing the same logic and calling the same
 API the UI would call) to close as much of the gap as honestly possible.
+
+## 7. Vercel kept serving the old build after every push
+**What happened:** Two separate pushes to `master` (a bug fix, then a new
+feature) both built successfully on Vercel ("Ready" status), but the live site
+never changed - it kept serving the very first deployment.
+**Root cause:** Vercel's "Production Branch" setting (Project Settings ->
+Environments -> Production -> Branch Tracking) was set to `main`, but this
+repository's actual branch is `master`. Every push to `master` still triggered
+a build (since Vercel builds any branch it sees activity on), but only a push to
+the configured Production Branch gets promoted to the live Production
+deployment - everything else becomes a "Preview" deployment with its own
+throwaway URL. The very first deployment had been manually/automatically
+flagged Production when the project was first created, which is why it looked
+like things had worked initially.
+**Fix:** Changed the Production Branch setting from `main` to `master`, then
+manually promoted the latest existing "Ready" Preview deployment to Production
+via its `...` menu (so the fix went live immediately, without needing a new
+push).
+**Lesson:** A successful build is not the same thing as a live deployment.
+When a fix doesn't seem to take effect after deploying, check WHICH deployment
+is actually serving traffic (Production vs Preview) before assuming the build
+itself failed or the code is wrong.
+
+## 8. Resend's SDK doesn't throw on a failed email send
+**What happened:** While building forgot-password, `await resend.emails.send(...)`
+inside a `try/catch` would have silently "succeeded" even if the email actually
+failed to send.
+**Root cause:** Unlike many SDKs, the Resend Node SDK resolves its promise with
+`{ data, error }` on BOTH success and failure - it does not reject/throw on an
+API-level error (like an invalid recipient or exceeded quota). A `try/catch`
+around it does nothing useful, since nothing ever throws.
+**How it was found:** Called `resend.emails.send(...)` directly in a throwaway
+script and logged the full result object, rather than assuming "no error
+printed" meant "it worked."
+**Fix:** Destructured `{ error }` from the resolved result and manually
+`throw new Error(...)` when it's present, so the existing `try/catch` in the
+route actually catches real failures.
+**Lesson:** Don't assume a library follows the "throws on failure" convention
+just because most do - check its actual return shape (docs or a quick manual
+test) before trusting a `try/catch` around it.

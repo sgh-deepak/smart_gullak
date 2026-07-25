@@ -33,6 +33,25 @@ Success (200): same shape as signup.
 Errors: `401` invalid email or password (deliberately vague - doesn't reveal
 whether the email exists, to avoid leaking which emails are registered).
 
+### POST /auth/forgot-password
+Request: `{ "email": "deepak@example.com" }`
+Always responds `200` with the same generic message, whether or not that email
+is registered:
+```json
+{ "message": "If an account exists for that email, a reset link has been sent." }
+```
+If the email IS registered, a random token is generated, its SHA-256 hash is
+stored on the user row (never the raw token) with a 15-minute expiry, and an
+email is sent (via Resend) containing a link to
+`${FRONTEND_URL}/reset-password?token=<raw token>`.
+
+### POST /auth/reset-password
+Request: `{ "token": "<raw token from the email link>", "password": "newpass123" }`
+Success (200): `{ "message": "Password updated - you can now log in" }`.
+Errors: `400` if the token doesn't match any user, is expired, or the new
+password is under 6 characters. On success, the token fields are cleared so the
+same link can't be used twice.
+
 ---
 
 ## Categories

@@ -42,6 +42,9 @@ export default function Login() {
           <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus />
           <label>Password</label>
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+          <p className="auth-switch" style={{ margin: '6px 0 0', textAlign: 'right' }}>
+            <Link to="/forgot-password">Forgot password?</Link>
+          </p>
           <button type="submit" disabled={submitting}>
             {submitting ? 'Logging in...' : 'Log in'}
           </button>
