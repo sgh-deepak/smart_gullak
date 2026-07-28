@@ -9,12 +9,17 @@ function parseDate(value) {
   return /^\d{4}-\d{2}-\d{2}$/.test(value || '') ? value : null;
 }
 
-function nextDate(value, interval) {
+// `anchorDay` is the day-of-month the rule was originally created on. It has
+// to come from the rule's start_date rather than from `value`, because short
+// months would otherwise permanently shrink the schedule: a rule starting
+// Jan 31 clamps to Feb 28, and if the next step read "28" back out of that
+// result it would stay on the 28th forever instead of returning to the 31st.
+function nextDate(value, interval, anchorDay) {
   const date = new Date(`${value}T00:00:00Z`);
   if (interval === 'daily') date.setUTCDate(date.getUTCDate() + 1);
   if (interval === 'weekly') date.setUTCDate(date.getUTCDate() + 7);
   if (interval === 'monthly') {
-    const day = date.getUTCDate();
+    const day = anchorDay || date.getUTCDate();
     date.setUTCDate(1);
     date.setUTCMonth(date.getUTCMonth() + 1);
     const lastDay = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
@@ -34,6 +39,23 @@ async function validateReferences(client, userId, categoryId, accountId) {
     if (result.rows.length === 0) throw new Error('Invalid account');
   }
 }
+
+// The cron job authenticates with a shared secret header, not a user JWT, so
+// this route is registered BEFORE the verifyToken middleware below. Express
+// applies middleware in registration order - anything added after a route is
+// registered never runs for that route.
+router.post('/process', async (req, res) => {
+  if (!process.env.CRON_SECRET || req.get('x-cron-secret') !== process.env.CRON_SECRET) return res.status(401).json({ error: 'Unauthorized' });
+  try {
+    res.json({ generated: await processDueTransactions() });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to process recurring transactions' });
+  }
+});
+
+// Every route below this line requires a valid JWT (sets req.userId).
+router.use(verifyToken);
 
 router.get('/', async (req, res) => {
   try {
@@ -122,23 +144,38 @@ async function processDueTransactions() {
       `SELECT * FROM recurring_transactions WHERE active = TRUE AND next_run_date <= CURRENT_DATE
        AND (end_date IS NULL OR next_run_date <= end_date) ORDER BY id FOR UPDATE`
     );
+    const today = new Date().toISOString().slice(0, 10);
     for (const rule of rules.rows) {
+      const anchorDay = Number(rule.start_date.slice(8, 10));
       let occurrence = rule.next_run_date;
-      while (occurrence <= new Date().toISOString().slice(0, 10) && (!rule.end_date || occurrence <= rule.end_date)) {
-        const inserted = await client.query(
-          `INSERT INTO transactions (user_id, account_id, category_id, amount, type, note, transaction_date)
-           VALUES ($1,$2,$3,$4,$5,$6,$7)
-           ON CONFLICT DO NOTHING RETURNING id`,
-          [rule.user_id, rule.account_id, rule.category_id, rule.amount, rule.type, rule.note, occurrence]
+      let ruleGenerated = 0;
+      while (occurrence <= today && (!rule.end_date || occurrence <= rule.end_date)) {
+        // The occurrences table is the idempotency record: its primary key is
+        // (recurring_transaction_id, occurrence_date), so checking it first is
+        // what actually prevents a rerun from creating a duplicate. Inserting
+        // the transaction first and relying on ON CONFLICT there does nothing -
+        // the transactions table has no unique constraint to conflict on.
+        const already = await client.query(
+          'SELECT 1 FROM recurring_transaction_occurrences WHERE recurring_transaction_id = $1 AND occurrence_date = $2',
+          [rule.id, occurrence]
         );
-        if (inserted.rows.length) {
-          await client.query('INSERT INTO recurring_transaction_occurrences (recurring_transaction_id, occurrence_date, transaction_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [rule.id, occurrence, inserted.rows[0].id]);
-          generated += 1;
+        if (already.rows.length === 0) {
+          const inserted = await client.query(
+            `INSERT INTO transactions (user_id, account_id, category_id, amount, type, note, transaction_date)
+             VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+            [rule.user_id, rule.account_id, rule.category_id, rule.amount, rule.type, rule.note, occurrence]
+          );
+          await client.query('INSERT INTO recurring_transaction_occurrences (recurring_transaction_id, occurrence_date, transaction_id) VALUES ($1,$2,$3)', [rule.id, occurrence, inserted.rows[0].id]);
+          ruleGenerated += 1;
         }
-        occurrence = nextDate(occurrence, rule.interval);
+        occurrence = nextDate(occurrence, rule.interval, anchorDay);
       }
+      generated += ruleGenerated;
       const active = !rule.end_date || occurrence <= rule.end_date;
-      await client.query('UPDATE recurring_transactions SET next_run_date=$1,last_generated_date=$2,active=$3 WHERE id=$4', [occurrence, generated ? new Date().toISOString().slice(0, 10) : rule.last_generated_date, active, rule.id]);
+      // last_generated_date must key off THIS rule's count - using the running
+      // total would stamp today's date onto every later rule in the batch as
+      // soon as any earlier one generated something.
+      await client.query('UPDATE recurring_transactions SET next_run_date=$1,last_generated_date=$2,active=$3 WHERE id=$4', [occurrence, ruleGenerated ? today : rule.last_generated_date, active, rule.id]);
     }
     await client.query('COMMIT');
     return generated;
@@ -149,17 +186,5 @@ async function processDueTransactions() {
     client.release();
   }
 }
-
-router.post('/process', async (req, res) => {
-  if (!process.env.CRON_SECRET || req.get('x-cron-secret') !== process.env.CRON_SECRET) return res.status(401).json({ error: 'Unauthorized' });
-  try {
-    res.json({ generated: await processDueTransactions() });
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Failed to process recurring transactions' });
-  }
-});
-
-router.use(verifyToken);
 
 module.exports = router;

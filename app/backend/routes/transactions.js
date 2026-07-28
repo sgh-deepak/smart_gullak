@@ -1,6 +1,7 @@
 const express = require('express');
 const pool = require('../config/database');
 const { verifyToken } = require('../middleware/auth');
+const { suggestCategory, suggestCategoriesBatch } = require('../utils/aiCategorize');
 
 const router = express.Router();
 
@@ -98,7 +99,9 @@ router.get('/summary', async (req, res) => {
 // Returns income & expense totals for each of the last N months, so the
 // frontend can draw a "spending over time" chart instead of just one month.
 router.get('/trends', async (req, res) => {
-  const months = Number(req.query.months) || 6;
+  // Clamped: this value drives both a SQL interval and a JS loop, so an
+  // unbounded ?months=100000 would build a 100k-element array per request.
+  const months = Math.min(Math.max(Math.trunc(Number(req.query.months)) || 6, 1), 60);
 
   try {
     const result = await pool.query(
@@ -174,10 +177,22 @@ router.post('/', async (req, res) => {
       }
     }
 
+    // No category given? Ask AI to suggest one from the note text, scoped to
+    // this user's categories of the matching type. suggestCategory never
+    // throws - worst case it returns null and the transaction still saves.
+    let finalCategoryId = category_id || null;
+    if (!finalCategoryId && note) {
+      const userCategories = await pool.query(
+        'SELECT id, name, type FROM categories WHERE user_id = $1 AND type = $2',
+        [req.userId, type]
+      );
+      finalCategoryId = await suggestCategory(note, type, userCategories.rows);
+    }
+
     const result = await pool.query(
       `INSERT INTO transactions (user_id, account_id, category_id, amount, type, note, transaction_date)
        VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-      [req.userId, account_id || null, category_id || null, amount, type, note || null, transaction_date]
+      [req.userId, account_id || null, finalCategoryId, amount, type, note || null, transaction_date]
     );
     res.status(201).json(result.rows[0]);
   } catch (err) {
@@ -242,12 +257,29 @@ router.post('/import', async (req, res) => {
       }
     }
 
+    // No single category chosen for the whole batch? Ask AI to categorize
+    // every row individually, in ONE batched call - much cheaper and faster
+    // than one API call per row for imports that can have hundreds of rows.
+    let perRowCategoryIds = null;
+    if (!category_id) {
+      const userCategories = await client.query(
+        'SELECT id, name, type FROM categories WHERE user_id = $1',
+        [req.userId]
+      );
+      perRowCategoryIds = await suggestCategoriesBatch(
+        transactions.map((row) => ({ note: row.note, type: row.type })),
+        userCategories.rows
+      );
+    }
+
     let insertedCount = 0;
-    for (const row of transactions) {
+    for (let i = 0; i < transactions.length; i++) {
+      const row = transactions[i];
+      const rowCategoryId = category_id || (perRowCategoryIds ? perRowCategoryIds[i] : null);
       await client.query(
         `INSERT INTO transactions (user_id, account_id, category_id, amount, type, note, transaction_date)
          VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-        [req.userId, account_id, category_id || null, row.amount, row.type, row.note || null, row.transaction_date]
+        [req.userId, account_id, rowCategoryId, row.amount, row.type, row.note || null, row.transaction_date]
       );
       insertedCount += 1;
     }
@@ -267,7 +299,41 @@ router.post('/import', async (req, res) => {
 router.put('/:id', async (req, res) => {
   const { amount, type, category_id, account_id, note, transaction_date } = req.body;
 
+  if (!amount || !type || !transaction_date) {
+    return res.status(400).json({ error: 'amount, type and transaction_date are required' });
+  }
+  if (!['income', 'expense'].includes(type)) {
+    return res.status(400).json({ error: 'Type must be income or expense' });
+  }
+  if (Number(amount) <= 0) {
+    return res.status(400).json({ error: 'Amount must be greater than 0' });
+  }
+
   try {
+    // The same ownership checks POST does. Without them, the WHERE user_id
+    // clause below only proves the user owns the TRANSACTION - it says nothing
+    // about the category and account ids in the body, so anyone could point
+    // their own transaction at another user's account or category.
+    if (category_id) {
+      const categoryCheck = await pool.query(
+        'SELECT id FROM categories WHERE id = $1 AND user_id = $2',
+        [category_id, req.userId]
+      );
+      if (categoryCheck.rows.length === 0) {
+        return res.status(400).json({ error: 'Invalid category' });
+      }
+    }
+
+    if (account_id) {
+      const accountCheck = await pool.query(
+        'SELECT id FROM accounts WHERE id = $1 AND user_id = $2',
+        [account_id, req.userId]
+      );
+      if (accountCheck.rows.length === 0) {
+        return res.status(400).json({ error: 'Invalid account' });
+      }
+    }
+
     const result = await pool.query(
       `UPDATE transactions
        SET amount = $1, type = $2, category_id = $3, account_id = $4, note = $5, transaction_date = $6

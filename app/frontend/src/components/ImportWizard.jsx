@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import Papa from 'papaparse';
 import apiClient from '../api/client';
 import { parseFlexibleDate } from '../utils/dateHelpers';
+import { parsePdfStatement } from '../utils/pdfStatementParser';
 import { formatCurrency } from '../utils/formatCurrency';
 import { useToast } from '../context/ToastContext';
 import Modal from './Modal';
@@ -18,8 +19,13 @@ function parseAmount(value) {
 export default function ImportWizard({ accounts, categories, onClose, onImported }) {
   const [step, setStep] = useState(1);
   const [file, setFile] = useState(null);
+  // 'csv' rows need the column-mapping step; a PDF statement has no columns to
+  // map, so its parser returns finished transactions and step 2 is skipped.
+  const [fileKind, setFileKind] = useState('csv');
   const [headers, setHeaders] = useState([]);
   const [rows, setRows] = useState([]);
+  const [pdfRows, setPdfRows] = useState([]);
+  const [parsing, setParsing] = useState(false);
   const [accountId, setAccountId] = useState(accounts[0]?.id || '');
   const [categoryId, setCategoryId] = useState('');
   const [dateColumn, setDateColumn] = useState('');
@@ -32,11 +38,35 @@ export default function ImportWizard({ accounts, categories, onClose, onImported
   const [importing, setImporting] = useState(false);
   const { showToast } = useToast();
 
-  const handleFileChange = (e) => {
+  const handleFileChange = async (e) => {
     const selected = e.target.files[0];
     if (!selected) return;
     setFile(selected);
+    setRows([]);
+    setPdfRows([]);
+    setHeaders([]);
 
+    if (selected.name.toLowerCase().endsWith('.pdf')) {
+      setFileKind('pdf');
+      setParsing(true);
+      try {
+        const parsed = await parsePdfStatement(selected);
+        if (parsed.length === 0) {
+          showToast("Couldn't find any transactions in that PDF - try the CSV export instead", 'error');
+          setFile(null);
+        }
+        setPdfRows(parsed);
+      } catch (err) {
+        console.error(err);
+        showToast('Failed to read that PDF', 'error');
+        setFile(null);
+      } finally {
+        setParsing(false);
+      }
+      return;
+    }
+
+    setFileKind('csv');
     Papa.parse(selected, {
       header: true,
       skipEmptyLines: true,
@@ -60,6 +90,17 @@ export default function ImportWizard({ accounts, categories, onClose, onImported
   // the column mapping chosen in step 2. Recalculated whenever the mapping
   // changes so the preview (step 3) always reflects the current choices.
   const parsedTransactions = useMemo(() => {
+    // PDF rows arrive already parsed - just validate them into the same shape
+    // the preview table and the import payload expect.
+    if (fileKind === 'pdf') {
+      return pdfRows.map((row, index) => {
+        const errors = [];
+        if (!row.transaction_date) errors.push('unrecognized date');
+        if (!row.type || Number.isNaN(row.amount) || row.amount <= 0) errors.push('missing/invalid amount');
+        return { key: index, ...row, valid: errors.length === 0, errors };
+      });
+    }
+
     if (!dateColumn) return [];
 
     return rows.map((row, index) => {
@@ -94,7 +135,7 @@ export default function ImportWizard({ accounts, categories, onClose, onImported
 
       return { key: index, transaction_date, amount, type, note, valid: errors.length === 0, errors };
     });
-  }, [rows, dateColumn, noteColumn, amountMode, amountColumn, flipSign, debitColumn, creditColumn]);
+  }, [fileKind, pdfRows, rows, dateColumn, noteColumn, amountMode, amountColumn, flipSign, debitColumn, creditColumn]);
 
   const validRows = parsedTransactions.filter((r) => r.valid);
 
@@ -122,7 +163,7 @@ export default function ImportWizard({ accounts, categories, onClose, onImported
   };
 
   return (
-    <Modal title="Import bank statement (CSV)" onClose={onClose} wide>
+    <Modal title="Import bank statement (CSV or PDF)" onClose={onClose} wide>
       <div className="import-steps">
         {[1, 2, 3].map((n) => (
           <div key={n} className={`import-step${step >= n ? ' active' : ''}`} />
@@ -131,8 +172,14 @@ export default function ImportWizard({ accounts, categories, onClose, onImported
 
       {step === 1 && (
         <div className="import-form">
-          <label>Bank statement CSV file</label>
-          <input type="file" accept=".csv" onChange={handleFileChange} />
+          <label>Bank statement file (.csv or .pdf)</label>
+          <input type="file" accept=".csv,.pdf" onChange={handleFileChange} />
+          {parsing && <p className="import-summary">Reading PDF...</p>}
+          {fileKind === 'pdf' && !parsing && pdfRows.length > 0 && (
+            <p className="import-summary">
+              Found {pdfRows.length} transactions in this PDF - no column mapping needed.
+            </p>
+          )}
           <label>Import into account</label>
           <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
             {accounts.map((a) => (
@@ -155,10 +202,10 @@ export default function ImportWizard({ accounts, categories, onClose, onImported
             <button
               className="btn-primary"
               type="button"
-              disabled={!file || !accountId}
-              onClick={() => setStep(2)}
+              disabled={!file || !accountId || parsing}
+              onClick={() => setStep(fileKind === 'pdf' ? 3 : 2)}
             >
-              Next: Map columns
+              {fileKind === 'pdf' ? 'Next: Preview' : 'Next: Map columns'}
             </button>
           </div>
         </div>
@@ -294,7 +341,7 @@ export default function ImportWizard({ accounts, categories, onClose, onImported
             </table>
           </div>
           <div className="import-actions">
-            <button className="btn-ghost" type="button" onClick={() => setStep(2)}>
+            <button className="btn-ghost" type="button" onClick={() => setStep(fileKind === 'pdf' ? 1 : 2)}>
               Back
             </button>
             <button

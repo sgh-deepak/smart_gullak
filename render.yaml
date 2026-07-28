@@ -33,6 +33,8 @@ services:
         sync: false
       - key: RESEND_FROM
         sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
   - type: cron
     name: smartgullak-recurring-cron
     env: node

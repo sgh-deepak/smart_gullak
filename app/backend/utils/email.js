@@ -1,6 +1,18 @@
 const { Resend } = require('resend');
 
-const resend = new Resend(process.env.RESEND_API_KEY);
+// The Resend constructor THROWS when the API key is missing. Building the
+// client at module load meant a fresh clone - where .env.example leaves
+// RESEND_API_KEY blank - crashed the entire server on startup rather than
+// just disabling password-reset email. Constructing it lazily keeps email
+// optional locally: everything else runs, and only a reset attempt fails.
+let resendClient = null;
+function getResend() {
+  if (!process.env.RESEND_API_KEY) {
+    throw new Error('RESEND_API_KEY is not set - password reset email cannot be sent');
+  }
+  if (!resendClient) resendClient = new Resend(process.env.RESEND_API_KEY);
+  return resendClient;
+}
 
 // Resend's shared "onboarding@resend.dev" sender works without verifying your
 // own domain first - fine for a project like this. Once you verify a real
@@ -11,7 +23,7 @@ async function sendPasswordResetEmail(toEmail, resetUrl) {
   // The Resend SDK does NOT throw on a failed send - it resolves with
   // { data, error }. Without this check, a failed send would look identical
   // to a successful one and the caller would never know.
-  const { error } = await resend.emails.send({
+  const { error } = await getResend().emails.send({
     from: FROM_ADDRESS,
     to: toEmail,
     subject: 'Reset your SmartGullak password',
